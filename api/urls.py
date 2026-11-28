@@ -4,6 +4,7 @@ from .views import CategoryViewSet, ProductViewSet
 from .views import RegisterAPIView, LoginAPIView
 from .views import OrdersAPIView, OrderDetailAPIView
 from .views import OrderTrackingAPIView
+from .views import AdminOrderStatusAPIView
 
 router = DefaultRouter()
 
