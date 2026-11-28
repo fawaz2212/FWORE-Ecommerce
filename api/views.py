@@ -18,6 +18,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.permissions import IsAdminUser
+from django.db.models import Q
+from decimal import Decimal, InvalidOperation
 
 from store.models import (
     Product,
@@ -36,13 +38,67 @@ from .serializers import (
 
 class ProductViewSet(viewsets.ReadOnlyModelViewSet):
 
-    queryset = Product.objects.filter(
-        available=True
-    ).order_by('-created_at')
-
     serializer_class = ProductSerializer
 
+    def get_queryset(self):
+        queryset = Product.objects.filter(
+            available=True
+        ).order_by('-created_at')
 
+        # Search by product name or description
+        search = self.request.query_params.get('search')
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search) |
+                Q(description__icontains=search)
+            )
+
+        # Filter by category ID
+        category = self.request.query_params.get('category')
+        if category:
+            queryset = queryset.filter(category_id=category)
+
+        # Minimum price
+        min_price = self.request.query_params.get('min_price')
+        if min_price:
+            try:
+                queryset = queryset.filter(
+                    price__gte=Decimal(min_price)
+                )
+            except InvalidOperation:
+                pass
+
+        # Maximum price
+        max_price = self.request.query_params.get('max_price')
+        if max_price:
+            try:
+                queryset = queryset.filter(
+                    price__lte=Decimal(max_price)
+                )
+            except InvalidOperation:
+                pass
+
+        # Availability filter
+        available = self.request.query_params.get('available')
+        if available in ['true', 'false']:
+            queryset = queryset.filter(
+                available=(available == 'true')
+            )
+
+        # Sorting
+        ordering = self.request.query_params.get('ordering')
+        allowed_ordering = [
+            'price', '-price',
+            'name', '-name',
+            'created_at', '-created_at'
+        ]
+
+        if ordering in allowed_ordering:
+            queryset = queryset.order_by(ordering)
+
+        return queryset
+
+    
 class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
 
     queryset = Category.objects.all().order_by('name')
