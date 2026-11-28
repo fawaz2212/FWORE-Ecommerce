@@ -741,3 +741,68 @@ class PaymentVerifyAPIView(APIView):
             'order_status': order.order_status,
             'total_amount': str(order.total_amount),
         }, status=status.HTTP_201_CREATED)
+
+
+
+class OrderTrackingAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, order_id):
+        order = Order.objects.filter(
+            id=order_id,
+            user=request.user
+        ).first()
+
+        if not order:
+            return Response(
+                {'error': 'Order not found.'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        tracking_steps = [
+            {
+                'status': 'pending',
+                'label': 'Order Placed'
+            },
+            {
+                'status': 'processing',
+                'label': 'Processing'
+            },
+            {
+                'status': 'shipped',
+                'label': 'Shipped'
+            },
+            {
+                'status': 'delivered',
+                'label': 'Delivered'
+            },
+        ]
+
+        current_status = order.order_status
+
+        current_index = next(
+            (
+                index for index, step in enumerate(tracking_steps)
+                if step['status'] == current_status
+            ),
+            -1
+        )
+
+        timeline = []
+
+        for index, step in enumerate(tracking_steps):
+            timeline.append({
+                'status': step['status'],
+                'label': step['label'],
+                'completed': index <= current_index,
+                'current': index == current_index,
+            })
+
+        return Response({
+            'order_id': order.id,
+            'order_status': current_status,
+            'payment_status': order.payment_status,
+            'total_amount': str(order.total_amount),
+            'order_date': order.created_at,
+            'tracking_timeline': timeline,
+        })

@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 from .views import CategoryViewSet, ProductViewSet
 from .views import RegisterAPIView, LoginAPIView
 from .views import OrdersAPIView, OrderDetailAPIView
+from .views import OrderTrackingAPIView
 
 router = DefaultRouter()
 
@@ -86,6 +87,10 @@ path(
     PaymentVerifyAPIView.as_view(),
     name='api-payment-verify'
 ),
-
+path(
+    'orders/<int:order_id>/track/',
+    OrderTrackingAPIView.as_view(),
+    name='order_tracking'
+),
 
 ]
