@@ -17,6 +17,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import IsAdminUser
 
 from store.models import (
     Product,
@@ -805,4 +806,41 @@ class OrderTrackingAPIView(APIView):
             'total_amount': str(order.total_amount),
             'order_date': order.created_at,
             'tracking_timeline': timeline,
+        })
+
+
+
+class AdminOrderStatusAPIView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def patch(self, request, order_id):
+        order = Order.objects.filter(id=order_id).first()
+
+        if not order:
+            return Response(
+                {'error': 'Order not found.'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        new_status = request.data.get('order_status')
+
+        valid_statuses = dict(Order.ORDER_STATUS)
+
+        if new_status not in valid_statuses:
+            return Response(
+                {
+                    'error': 'Invalid order status.',
+                    'allowed_statuses': list(valid_statuses.keys())
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        order.order_status = new_status
+        order.save(update_fields=['order_status'])
+
+        return Response({
+            'message': 'Order status updated successfully.',
+            'order_id': order.id,
+            'order_status': order.order_status,
+            'status_label': valid_statuses[order.order_status]
         })

@@ -45,6 +45,11 @@ from .views import (
     CheckoutAPIView,
     PaymentVerifyAPIView,
 )
+from .views import (
+    # Keep your existing imports
+    AdminOrderStatusAPIView,
+)
+
 
 urlpatterns = [
     path('', include(router.urls)),
@@ -91,6 +96,12 @@ path(
     'orders/<int:order_id>/track/',
     OrderTrackingAPIView.as_view(),
     name='order_tracking'
+),
+
+path(
+    'admin/orders/<int:order_id>/status/',
+    AdminOrderStatusAPIView.as_view(),
+    name='admin_order_status'
 ),
 
 ]
