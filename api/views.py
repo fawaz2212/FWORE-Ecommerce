@@ -1,10 +1,11 @@
-from decimal import Decimal
-
 import stripe
+
+from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from rest_framework import (
@@ -16,10 +17,11 @@ from rest_framework import (
 from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.permissions import IsAdminUser
-from django.db.models import Q
-from decimal import Decimal, InvalidOperation
+from rest_framework.permissions import (
+    AllowAny,
+    IsAuthenticated,
+    IsAdminUser,
+)
 
 from store.models import (
     Product,
@@ -27,13 +29,16 @@ from store.models import (
     Wishlist,
     Order,
     OrderItem,
+    Review,
 )
+
 from store.cart import Cart
 
 from .serializers import (
     RegisterSerializer,
     ProductSerializer,
     CategorySerializer,
+    ReviewSerializer,
 )
 
 class ProductViewSet(viewsets.ReadOnlyModelViewSet):
@@ -899,4 +904,192 @@ class AdminOrderStatusAPIView(APIView):
             'order_id': order.id,
             'order_status': order.order_status,
             'status_label': valid_statuses[order.order_status]
+        })
+
+
+class ProductReviewsAPIView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, product_id):
+        product = Product.objects.filter(id=product_id).first()
+
+        if not product:
+            return Response(
+                {'error': 'Product not found.'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        reviews = Review.objects.filter(
+            product=product
+        ).select_related('user', 'product').order_by('-created_at')
+
+        serializer = ReviewSerializer(reviews, many=True)
+
+        return Response({
+            'product': product.name,
+            'total_reviews': reviews.count(),
+            'reviews': serializer.data
+        })
+
+
+
+class CreateProductReviewAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        product_id = request.data.get('product')
+        order_id = request.data.get('order')
+
+        # Check product
+        product = Product.objects.filter(id=product_id).first()
+
+        if not product:
+            return Response(
+                {'error': 'Product not found.'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Check paid order belonging to the logged-in customer
+        order = Order.objects.filter(
+            id=order_id,
+            user=request.user,
+            payment_status='paid'
+        ).first()
+
+        if not order:
+            return Response(
+                {'error': 'Paid order not found for this customer.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Check whether the product was purchased
+        purchased = OrderItem.objects.filter(
+            order=order,
+            product=product
+        ).exists()
+
+        if not purchased:
+            return Response(
+                {'error': 'You can only review products you purchased.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Prevent duplicate reviews
+        if Review.objects.filter(
+            user=request.user,
+            product=product,
+            order=order
+        ).exists():
+            return Response(
+                {'error': 'You have already reviewed this product in this order.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Validate rating (1 to 5)
+        rating = request.data.get('rating')
+
+        try:
+            rating = int(rating)
+        except (ValueError, TypeError):
+            return Response(
+                {'error': 'Rating must be a number between 1 and 5.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if rating < 1 or rating > 5:
+            return Response(
+                {'error': 'Rating must be between 1 and 5.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Validate and save review
+        serializer = ReviewSerializer(data=request.data)
+
+        if serializer.is_valid():
+            serializer.save(
+                user=request.user,
+                product=product,
+                order=order,
+                rating=rating
+            )
+
+            return Response(
+                {
+                    'message': 'Review submitted successfully.',
+                    'review': serializer.data
+                },
+                status=status.HTTP_201_CREATED
+            )
+
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+
+class ManageProductReviewAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_review(self, review_id, user):
+        return Review.objects.filter(
+            id=review_id,
+            user=user
+        ).first()
+
+    def patch(self, request, review_id):
+
+        review = self.get_review(review_id, request.user)
+
+        if not review:
+            return Response(
+                {'error': 'Review not found.'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        rating = request.data.get('rating', review.rating)
+        comment = request.data.get('comment', review.comment)
+
+        try:
+            rating = int(rating)
+        except (ValueError, TypeError):
+            return Response(
+                {'error': 'Rating must be a number between 1 and 5.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if rating < 1 or rating > 5:
+            return Response(
+                {'error': 'Rating must be between 1 and 5.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not isinstance(comment, str):
+            return Response(
+                {'error': 'Comment must be text.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        review.rating = rating
+        review.comment = comment
+        review.save()
+
+        return Response({
+            'message': 'Review updated successfully.',
+            'review': ReviewSerializer(review).data
+        })
+
+    def delete(self, request, review_id):
+
+        review = self.get_review(review_id, request.user)
+
+        if not review:
+            return Response(
+                {'error': 'Review not found.'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        review.delete()
+
+        return Response({
+            'message': 'Review deleted successfully.'
         })

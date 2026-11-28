@@ -5,6 +5,8 @@ from .views import RegisterAPIView, LoginAPIView
 from .views import OrdersAPIView, OrderDetailAPIView
 from .views import OrderTrackingAPIView
 from .views import AdminOrderStatusAPIView
+from .views import ProductReviewsAPIView, CreateProductReviewAPIView
+from .views import ManageProductReviewAPIView
 
 router = DefaultRouter()
 
@@ -104,5 +106,24 @@ path(
     AdminOrderStatusAPIView.as_view(),
     name='admin_order_status'
 ),
+
+path(
+    'products/<int:product_id>/reviews/',
+    ProductReviewsAPIView.as_view(),
+    name='product-reviews'
+),
+
+path(
+    'reviews/create/',
+    CreateProductReviewAPIView.as_view(),
+    name='create-product-review'
+),
+
+path(
+    'reviews/<int:review_id>/',
+    ManageProductReviewAPIView.as_view(),
+    name='manage-product-review'
+),
+
 
 ]
