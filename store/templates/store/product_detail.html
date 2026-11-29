@@ -20,6 +20,86 @@
     object-fit: contain;
 }
 
+.rating-stars {
+    position: relative;
+    display: inline-block;
+    color: #ccc;
+    font-size: 25px;
+    letter-spacing: 2px;
+    line-height: 1;
+}
+
+.rating-stars-filled {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    color: #f5a623;
+}
+
+.rating-summary {
+    margin: 12px 0 20px;
+}
+
+.review-section {
+    max-width: 950px;
+    margin: 40px auto;
+}
+
+.review-card {
+    background: white;
+    padding: 18px;
+    border-radius: 10px;
+    margin-bottom: 15px;
+    border: 1px solid #eee;
+}
+
+.review-card p {
+    margin-bottom: 5px;
+}
+
+.review-form {
+    background: white;
+    padding: 25px;
+    border-radius: 12px;
+    margin-top: 30px;
+    border: 1px solid #eee;
+}
+
+.review-form label {
+    display: block;
+    margin: 15px 0 7px;
+    font-weight: 600;
+}
+
+.review-form select,
+.review-form textarea {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+}
+
+.review-form button {
+    margin-top: 18px;
+    padding: 11px 22px;
+    border: none;
+    border-radius: 8px;
+    background: #198754;
+    color: white;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.review-message {
+    padding: 12px;
+    margin-bottom: 15px;
+    border-radius: 8px;
+    background: #e8f5e9;
+    color: #166534;
+}
+
 .related-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -40,20 +120,33 @@
 }
 
 .dark-mode .detail-box,
-.dark-mode .related-card {
+.dark-mode .related-card,
+.dark-mode .review-card,
+.dark-mode .review-form {
     background: #1e1e1e;
     color: white;
+    border-color: #333;
+}
+
+.dark-mode .review-form select,
+.dark-mode .review-form textarea {
+    background: #292929;
+    color: white;
+    border-color: #444;
 }
 
 @media(max-width:650px) {
     .detail-box {
         flex-direction: column;
     }
+
     .detail-box img {
         width: 100%;
     }
 }
 </style>
+
+<!-- PRODUCT DETAILS -->
 
 <div class="detail-box">
 
@@ -61,6 +154,26 @@
 
     <div>
         <h2>{{ product.name }}</h2>
+
+        <!-- PRODUCT RATING -->
+
+        <div class="rating-summary">
+
+            <div class="rating-stars">
+                ★★★★★
+                <div class="rating-stars-filled"
+                     style="width: {{ rating_percent }}%;">
+                    ★★★★★
+                </div>
+            </div>
+
+            <strong>{{ average_rating }}/5</strong>
+
+            <span class="text-muted">
+                ({{ total_reviews }} reviews)
+            </span>
+
+        </div>
 
         <p>{{ product.description }}</p>
 
@@ -97,6 +210,133 @@
             <a href="{% url 'login' %}">Login</a>
             to save this product to your wishlist.
         </p>
+
+        {% endif %}
+
+    </div>
+
+</div>
+
+<!-- CUSTOMER REVIEWS -->
+
+<div class="review-section">
+
+    <h3 class="mb-4">Customer Reviews</h3>
+
+    {% if reviews %}
+
+        {% for review in reviews %}
+
+        <div class="review-card">
+
+            <h6>{{ review.user.username }}</h6>
+
+            <div style="color: #f5a623; font-size: 20px;">
+                {% for star in "12345" %}
+                    {% if forloop.counter <= review.rating %}
+                        ★
+                    {% else %}
+                        <span style="color: #ccc;">★</span>
+                    {% endif %}
+                {% endfor %}
+            </div>
+
+            {% if review.comment %}
+                <p class="mt-2">{{ review.comment }}</p>
+            {% endif %}
+
+            <small class="text-muted">
+                {{ review.created_at|date:"d M Y" }}
+            </small>
+
+        </div>
+
+        {% endfor %}
+
+    {% else %}
+
+        <div class="review-card">
+            <p class="mb-0">
+                No reviews yet. Be the first to review this product!
+            </p>
+        </div>
+
+    {% endif %}
+
+    <!-- WRITE A REVIEW -->
+
+    <div class="review-form">
+
+        <h3>Write a Review</h3>
+
+        {% if messages %}
+            {% for message in messages %}
+                <div class="review-message">
+                    {{ message }}
+                </div>
+            {% endfor %}
+        {% endif %}
+
+        {% if user.is_authenticated %}
+
+            {% if eligible_order_items %}
+
+                <form method="POST">
+                    {% csrf_token %}
+
+                    <label>Select Your Order</label>
+
+                    <select name="order_id" required>
+                        <option value="">Choose an order</option>
+
+                        {% for item in eligible_order_items %}
+                            <option value="{{ item.order.id }}">
+                                Order #{{ item.order.id }}
+                            </option>
+                        {% endfor %}
+
+                    </select>
+
+                    <label>Your Rating</label>
+
+                    <select name="rating" required>
+                        <option value="">Select rating</option>
+                        <option value="5">★★★★★ - Excellent</option>
+                        <option value="4">★★★★ - Very Good</option>
+                        <option value="3">★★★ - Good</option>
+                        <option value="2">★★ - Fair</option>
+                        <option value="1">★ - Poor</option>
+                    </select>
+
+                    <label>Your Review</label>
+
+                    <textarea
+                        name="comment"
+                        rows="5"
+                        placeholder="Share your experience with this product..."
+                    ></textarea>
+
+                    <button type="submit">
+                        Submit Review
+                    </button>
+
+                </form>
+
+            {% else %}
+
+                <p>
+                    Purchase this product and complete payment
+                    before submitting a review.
+                </p>
+
+            {% endif %}
+
+        {% else %}
+
+            <p>
+                Please <a href="{% url 'login' %}">login</a>
+                to write a review.
+            </p>
 
         {% endif %}
 

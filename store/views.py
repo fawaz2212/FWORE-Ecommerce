@@ -15,6 +15,7 @@ from django.db import transaction
 from django.db.models import Q, Sum
 from django.shortcuts import render, get_object_or_404, redirect
 from django.views.decorators.http import require_POST
+from django.db.models import Avg
 
 from .cart import Cart
 from .forms import CustomerProfileForm
@@ -27,83 +28,29 @@ from .models import (
     OrderItem,
     CustomerProfile,
 )
+from .models import (
+    Product,
+    RecentlyViewed,
+    Wishlist,
+    Order,
+    OrderItem,
+    Review,
+)
 
 
 # ==========================================
 # PRODUCT LIST
 # ==========================================
-
 def product_list(request):
-    products = Product.objects.filter(available=True)
-
-    search_query = request.GET.get('q', '').strip()
-
-    if search_query:
-        products = products.filter(
-            Q(name__icontains=search_query) |
-            Q(description__icontains=search_query)
-        )
-
-    category_slug = request.GET.get('category', '')
-
-    if category_slug:
-        products = products.filter(
-            category__slug=category_slug
-        )
-
-    min_price = request.GET.get('min_price', '')
-
-    if min_price:
-        try:
-            products = products.filter(
-                price__gte=Decimal(min_price)
-            )
-        except (ValueError, TypeError):
-            min_price = ''
-
-    max_price = request.GET.get('max_price', '')
-
-    if max_price:
-        try:
-            products = products.filter(
-                price__lte=Decimal(max_price)
-            )
-        except (ValueError, TypeError):
-            max_price = ''
-
-    sort = request.GET.get('sort', '')
-
-    if sort == 'price_low':
-        products = products.order_by('price')
-
-    elif sort == 'price_high':
-        products = products.order_by('-price')
-
-    elif sort == 'newest':
-        products = products.order_by('-created_at')
-
-    categories = Category.objects.all().order_by('name')
-
-    context = {
-        'products': products,
-        'categories': categories,
-        'search_query': search_query,
-        'selected_category': category_slug,
-        'min_price': min_price,
-        'max_price': max_price,
-        'selected_sort': sort,
-    }
+    products = Product.objects.filter(
+        available=True
+    ).order_by('-created_at')
 
     return render(
         request,
         'store/product_list.html',
-        context
+        {'products': products}
     )
-
-
-# ==========================================
-# PRODUCT DETAIL
-# ==========================================
 
 def product_detail(request, id):
     product = get_object_or_404(
@@ -115,6 +62,90 @@ def product_detail(request, id):
     if not request.session.session_key:
         request.session.create()
 
+    # HANDLE REVIEW SUBMISSION
+    if request.method == 'POST':
+
+        if not request.user.is_authenticated:
+            messages.error(
+                request,
+                'Please login to write a review.'
+            )
+            return redirect('login')
+
+        rating = request.POST.get('rating')
+        comment = request.POST.get('comment', '').strip()
+        order_id = request.POST.get('order_id')
+
+        try:
+            rating = int(rating)
+        except (TypeError, ValueError):
+            rating = 0
+
+        if rating < 1 or rating > 5:
+            messages.error(
+                request,
+                'Please select a rating between 1 and 5.'
+            )
+            return redirect(request.path)
+
+        # Check paid order belongs to logged-in user
+        order = Order.objects.filter(
+            id=order_id,
+            user=request.user,
+            payment_status='paid'
+        ).first()
+
+        if not order:
+            messages.error(
+                request,
+                'Valid paid order not found.'
+            )
+            return redirect(request.path)
+
+        # Check whether product belongs to this order
+        purchased = OrderItem.objects.filter(
+            order=order,
+            product=product
+        ).exists()
+
+        if not purchased:
+            messages.error(
+                request,
+                'You did not purchase this product.'
+            )
+            return redirect(request.path)
+
+        # Prevent duplicate reviews
+        already_reviewed = Review.objects.filter(
+            user=request.user,
+            product=product,
+            order=order
+        ).exists()
+
+        if already_reviewed:
+            messages.error(
+                request,
+                'You have already reviewed this purchase.'
+            )
+            return redirect(request.path)
+
+        # Create review
+        Review.objects.create(
+            user=request.user,
+            product=product,
+            order=order,
+            rating=rating,
+            comment=comment
+        )
+
+        messages.success(
+            request,
+            'Your review was submitted successfully!'
+        )
+
+        return redirect(request.path)
+
+    # RECENTLY VIEWED PRODUCTS
     if request.user.is_authenticated:
 
         RecentlyViewed.objects.update_or_create(
@@ -150,12 +181,39 @@ def product_detail(request, id):
 
         is_wishlisted = False
 
+    # RELATED PRODUCTS
     related_products = Product.objects.filter(
         category=product.category,
         available=True
     ).exclude(
         id=product.id
     )[:4]
+
+    # PRODUCT RATINGS
+    rating_data = product.reviews.aggregate(
+        average=Avg('rating')
+    )
+
+    average_rating = (
+        round(rating_data['average'], 1)
+        if rating_data['average'] else 0
+    )
+
+    total_reviews = product.reviews.count()
+
+    rating_percent = (average_rating / 5) * 100
+
+    # CUSTOMER REVIEWS
+    reviews = product.reviews.select_related(
+        'user'
+    ).order_by('-created_at')
+
+    # PAID ORDERS CONTAINING THIS PRODUCT
+    eligible_order_items = OrderItem.objects.filter(
+        order__user=request.user,
+        order__payment_status='paid',
+        product=product
+    ).select_related('order') if request.user.is_authenticated else OrderItem.objects.none()
 
     return render(
         request,
@@ -165,8 +223,15 @@ def product_detail(request, id):
             'related_products': related_products,
             'recent_products': recent_products,
             'is_wishlisted': is_wishlisted,
+            'average_rating': average_rating,
+            'total_reviews': total_reviews,
+            'rating_percent': rating_percent,
+            'reviews': reviews,
+            'eligible_order_items': eligible_order_items,
         }
     )
+
+
 
 
 # ==========================================
