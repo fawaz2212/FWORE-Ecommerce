@@ -12,12 +12,13 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import UserCreationForm
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Q, Sum, Avg
 from django.shortcuts import render, get_object_or_404, redirect
 from django.views.decorators.http import require_POST
 
 from .cart import Cart
 from .forms import CustomerProfileForm
+
 from .models import (
     Product,
     Category,
@@ -26,6 +27,7 @@ from .models import (
     Order,
     OrderItem,
     CustomerProfile,
+    Review,
 )
 
 
@@ -112,6 +114,83 @@ def product_detail(request, id):
         available=True
     )
 
+    # ==========================================
+    # SUBMIT PRODUCT REVIEW
+    # ==========================================
+
+    if request.method == 'POST':
+
+        if not request.user.is_authenticated:
+            messages.error(
+                request,
+                "Please login to write a review."
+            )
+            return redirect('login')
+
+        try:
+            rating = int(request.POST.get('rating', 0))
+        except (ValueError, TypeError):
+            rating = 0
+
+        order_id = request.POST.get('order_id')
+        comment = request.POST.get('comment', '').strip()
+
+        if rating < 1 or rating > 5:
+            messages.error(
+                request,
+                "Please select a rating between 1 and 5."
+            )
+            return redirect('product_detail', id=product.id)
+
+        # Check that the user purchased this product
+        # in a successfully paid order.
+        order_item = OrderItem.objects.filter(
+            order_id=order_id,
+            order__user=request.user,
+            order__payment_status='paid',
+            product=product
+        ).select_related('order').first()
+
+        if not order_item:
+            messages.error(
+                request,
+                "You can only review products you have purchased."
+            )
+            return redirect('product_detail', id=product.id)
+
+        # Prevent duplicate reviews for the same order.
+        already_reviewed = Review.objects.filter(
+            user=request.user,
+            product=product,
+            order=order_item.order
+        ).exists()
+
+        if already_reviewed:
+            messages.error(
+                request,
+                "You have already reviewed this product for this order."
+            )
+            return redirect('product_detail', id=product.id)
+
+        Review.objects.create(
+            user=request.user,
+            product=product,
+            order=order_item.order,
+            rating=rating,
+            comment=comment
+        )
+
+        messages.success(
+            request,
+            "Your review has been submitted successfully!"
+        )
+
+        return redirect('product_detail', id=product.id)
+
+    # ==========================================
+    # RECENTLY VIEWED PRODUCTS
+    # ==========================================
+
     if not request.session.session_key:
         request.session.create()
 
@@ -150,12 +229,55 @@ def product_detail(request, id):
 
         is_wishlisted = False
 
+    # ==========================================
+    # RELATED PRODUCTS
+    # ==========================================
+
     related_products = Product.objects.filter(
         category=product.category,
         available=True
     ).exclude(
         id=product.id
     )[:4]
+
+    # ==========================================
+    # PRODUCT RATINGS
+    # ==========================================
+
+    rating_data = product.reviews.aggregate(
+        average=Avg('rating')
+    )
+
+    average_rating = (
+        round(rating_data['average'], 1)
+        if rating_data['average']
+        else 0
+    )
+
+    total_reviews = product.reviews.count()
+
+    rating_percent = (average_rating / 5) * 100
+
+    reviews = product.reviews.select_related(
+        'user'
+    ).order_by('-created_at')
+
+    # ==========================================
+    # ELIGIBLE ORDERS FOR REVIEW
+    # ==========================================
+
+    if request.user.is_authenticated:
+        eligible_order_items = OrderItem.objects.filter(
+            order__user=request.user,
+            order__payment_status='paid',
+            product=product
+        ).select_related('order')
+    else:
+        eligible_order_items = OrderItem.objects.none()
+
+    # ==========================================
+    # RENDER PRODUCT DETAIL
+    # ==========================================
 
     return render(
         request,
@@ -165,6 +287,11 @@ def product_detail(request, id):
             'related_products': related_products,
             'recent_products': recent_products,
             'is_wishlisted': is_wishlisted,
+            'average_rating': average_rating,
+            'total_reviews': total_reviews,
+            'rating_percent': rating_percent,
+            'reviews': reviews,
+            'eligible_order_items': eligible_order_items,
         }
     )
 
@@ -179,7 +306,7 @@ def add_to_cart(request, product_id):
 
     messages.success(
         request,
-        "Product added to cart 🛒"
+        "Product added to cart!"
     )
 
     return redirect('cart_detail')
@@ -195,6 +322,7 @@ def update_cart(request, product_id):
         quantity = 1
 
     cart = Cart(request)
+
     cart.add(
         product_id,
         quantity=quantity,
@@ -223,8 +351,6 @@ def cart_detail(request):
             'total': total,
         }
     )
-
-
 # ==========================================
 # CHECKOUT PAGE
 # ==========================================
